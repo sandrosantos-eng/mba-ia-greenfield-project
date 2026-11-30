@@ -45,9 +45,9 @@ O projeto é um monorepo baseado em containers Docker. Cada subprojeto sobe sua 
 - **API** (NestJS 11) — regras de negócio, autenticação (JWT + refresh token rotation), envio de e-mails e acesso ao banco.
 - **Database** (PostgreSQL 17) — usuários, canais e tokens de autenticação.
 - **Email Service** (Mailpit) — captura os e-mails transacionais (confirmação de conta e recuperação de senha) em uma UI local.
-- **Video Worker** (FFmpeg) — processamento de vídeos *(planejado — Fase 03)*.
-- **Object Storage** (S3/MinIO) — arquivos de vídeo e thumbnails *(planejado — Fase 03)*.
-- **Message Queue** — fila de processamento de vídeos *(planejado — Fase 03)*.
+- **Video Worker** (FFmpeg) — processo Nest separado (`video-worker`) que consome os jobs de processamento de vídeo (Fase 03).
+- **Object Storage** (S3/MinIO) — arquivos de vídeo e thumbnails (Fase 03).
+- **Message Queue** (pg-boss) — fila de processamento de vídeos, sobre o PostgreSQL existente (Fase 03).
 
 O diagrama de arquitetura completo (C4) está em `docs/diagrams/software-arch.mermaid`.
 
@@ -124,7 +124,7 @@ Sufixos: `*.test.ts(x)` (unitário), `*.integration.test.ts(x)` (Route Handlers 
 
 ## ✅ Funcionalidades implementadas
 
-**Fase 01 — Configuração base** e **Fase 02 — Autenticação** estão concluídas (backend + frontend).
+As **Fases 01 a 06** estão concluídas (backend + frontend). Resta a **Fase 07 — Página Inicial, Busca e Finalização** (grade da home, filtro por categoria, busca, paginação e deploy), ainda em planejamento — por isso a rota `/` ainda exibe a tela padrão do Next.js.
 
 ### Autenticação (Fase 02)
 
@@ -151,6 +151,79 @@ Telas e Route Handlers BFF (`next-frontend`):
 
 Segurança: senhas com **Argon2**, **JWT** com `JwtAuthGuard` global (opt-out via `@Public()`), **rotação de refresh token** com detecção de reuso, **rate limiting** (`ThrottlerGuard`) nos endpoints de auth, e sessão no navegador via **iron-session** (cookies HTTP-only).
 
+### Upload e Processamento de Vídeos (Fase 03)
+
+Upload resumível de vídeos via protocolo **tus**, com pré-cadastro como rascunho, enfileiramento assíncrono para extração de metadados/thumbnail via **FFmpeg**, e acesso de leitura (status, stream, download) liberado para **usuários anônimos**.
+
+Endpoints da API (`nestjs-project`):
+
+| Método & Rota | Descrição |
+|---------------|-----------|
+| `POST/PATCH/HEAD /videos/upload` | Upload resumível (protocolo tus, via `@tus/server` + `@tus/s3-store`) — cria o `Video` como `draft` e enfileira `process-video` ao concluir |
+| `GET /videos/:id` | Status do vídeo (`draft`/`processing`/`ready`/`failed`), metadados e tamanho — acesso anônimo |
+| `GET /videos/:id/stream` | Redireciona (302) para URL assinada de streaming — acesso anônimo |
+| `GET /videos/:id/download` | Redireciona (302) para URL assinada de download — acesso anônimo |
+
+Arquitetura: `StorageModule` (MinIO via `@aws-sdk/client-s3`, URLs assinadas com expiração configurável) + `QueueModule` (fila `pg-boss` sobre o PostgreSQL existente) + `VideoProcessingWorker`, rodando em um **processo Nest separado** (`video-worker`, imagem própria com FFmpeg instalado) que consome o job `process-video`: extrai duração via `ffprobe`, gera thumbnail via `.screenshots()`, sobe o resultado ao bucket e atualiza o status do vídeo (`processing` → `ready`/`failed`).
+
+Telas e Route Handlers BFF (`next-frontend`): `/(app)/upload` (upload resumível com retomada via `tus-js-client`) e `/(app)/manage/videos/[id]` (acompanhamento do processamento por *polling*).
+
+### Gerenciamento de Vídeos e Canal (Fase 04)
+
+Painel do criador para editar metadados, publicar vídeos, trocar a thumbnail gerada e manter o próprio canal.
+
+Endpoints da API (`nestjs-project`):
+
+| Método & Rota | Descrição |
+|---------------|-----------|
+| `GET /categories` | Categorias disponíveis (seed do banco) |
+| `PATCH /videos/:id` | Edição de título, descrição e categoria (dono apenas) |
+| `POST /videos/:id/publish` | Publica o vídeo processado, tornando-o visível publicamente |
+| `POST /videos/:id/thumbnail` | Substituição manual da thumbnail gerada pelo worker |
+| `GET /channels/me` | Canal do usuário autenticado |
+| `PATCH /channels/me` | Edição do canal (nome de exibição, descrição) |
+| `GET /channels/me/videos` | Vídeos do próprio canal, incluindo rascunhos |
+| `GET /channels/:nickname` | Página pública do canal (vídeos publicados) |
+
+Telas e Route Handlers BFF (`next-frontend`): `/(app)/manage` (lista "Meus vídeos"), `/(app)/manage/videos/[id]` (edição/publicação), `/(app)/channel` (edição do canal) e `/channels/[nickname]` (canal público).
+
+### Página de Visualização do Vídeo (Fase 05)
+
+Página de exibição com player nativo, descrição expansível, contagem de visualizações e sidebar de sugestões — tudo acessível **anonimamente**.
+
+A contagem de visualizações é incrementada de forma **atômica** a cada requisição de stream (`increment`, sem read-then-write), o que elimina a corrida entre reproduções simultâneas.
+
+| Método & Rota | Descrição |
+|---------------|-----------|
+| `GET /videos/:id/suggestions` | Vídeos sugeridos (mesma categoria, com fallback para os mais recentes) — acesso anônimo |
+
+Telas e Route Handlers BFF (`next-frontend`): `/videos/[id]` (player, metadados, sugestões e interações sociais).
+
+### Interações Sociais (Fase 06)
+
+Comentários com respostas, reações em vídeos e comentários e inscrição em canais — as três exigem autenticação; a **leitura** de comentários e o estado público do canal seguem anônimos.
+
+| Método & Rota | Descrição |
+|---------------|-----------|
+| `GET /videos/:videoId/comments` | Lista plana ordenada por data; respostas trazem `parentId` — acesso anônimo |
+| `POST /videos/:videoId/comments` | Cria comentário, ou resposta quando `parentId` é informado |
+| `DELETE /comments/:id` | Remove o comentário (e as respostas, em cascata) — dono apenas |
+| `POST /videos/:id/reactions` | Toggle idempotente de like/dislike em vídeo (204) |
+| `GET /videos/:id/my-reaction` | Reação do usuário autenticado no vídeo |
+| `POST /comments/:id/reactions` | Toggle idempotente de like/dislike em comentário (204) |
+| `POST /channels/:nickname/subscribe` | Inscrição no canal |
+| `DELETE /channels/:nickname/subscribe` | Cancelamento da inscrição |
+| `GET /channels/:nickname/subscription-status` | Estado da inscrição do usuário no canal |
+| `GET /channels/me/subscriptions` | Canais inscritos pelo usuário autenticado |
+
+Telas e Route Handlers BFF (`next-frontend`): seção de comentários e reações em `/videos/[id]` e `/(app)/subscriptions` (canais inscritos).
+
+### Interface e sessão
+
+O navegador **nunca** chama a API NestJS diretamente: todo tráfego passa por Route Handlers same-origin em `app/api/**`, que fazem o proxy server-side (`env.API_URL`, server-only). Os tokens ficam em cookies HTTP-only selados com **iron-session** — o browser só conhece o estado da sessão.
+
+Rotas protegidas (`/(app)/*`) redirecionam para `/login` quando não há sessão autenticada.
+
 ## 🛠️ Estrutura do Projeto
 
 ```
@@ -160,21 +233,35 @@ green-field-ia-project/
 │   ├── phases/                          # Planos e implementação por fase
 │   │   ├── phase-01-configuracao-base/
 │   │   ├── phase-02-auth/               # Auth (backend)
-│   │   └── phase-02-auth-frontend/      # Auth (frontend)
+│   │   ├── phase-02-auth-frontend/      # Auth (frontend)
+│   │   ├── phase-03-videos/             # Upload e processamento de vídeos (backend)
+│   │   ├── phase-03-videos-frontend/    # Upload e telas de vídeo (frontend)
+│   │   ├── phase-04-channel-management/
+│   │   ├── phase-05-video-viewing/
+│   │   └── phase-06-social-interactions/
+│   ├── decisions/                       # Decisões técnicas (TDs) por fase
 │   └── diagrams/
 │       └── software-arch.mermaid        # Diagrama de arquitetura (C4)
 ├── nestjs-project/                      # Backend API (NestJS 11)
 │   ├── src/
 │   │   ├── auth/                        # Cadastro, login, JWT, refresh, reset de senha
 │   │   ├── users/                       # Entidade e serviço de usuários
-│   │   ├── channels/                    # Canal 1:1 por usuário (nickname do e-mail)
+│   │   ├── channels/                    # Canal 1:1 por usuário (nickname do e-mail) e inscrições
+│   │   ├── categories/                  # Categorias de vídeo (seed)
+│   │   ├── videos/                      # Upload (tus), status/stream/download, worker de processamento
+│   │   ├── comments/                    # Comentários e respostas
+│   │   ├── reactions/                   # Reações em vídeos e comentários
+│   │   ├── storage/                     # StorageModule (MinIO/S3, URLs assinadas)
+│   │   ├── queue/                       # QueueModule (pg-boss)
+│   │   ├── worker/                      # Entry point do processo video-worker
 │   │   ├── mail/                        # Envio de e-mails (templates Handlebars)
 │   │   ├── common/                      # Filtros, pipes e exceptions de domínio
 │   │   ├── config/                      # Configs namespaced (Joi)
 │   │   └── database/                    # data-source, migrations e seeds
 │   ├── test/                            # Testes e2e
-│   ├── compose.yaml                     # Docker Compose (API + PostgreSQL + Mailpit)
-│   └── Dockerfile.dev
+│   ├── compose.yaml                     # Docker Compose (API + PostgreSQL + Mailpit + MinIO + video-worker)
+│   ├── Dockerfile.dev
+│   └── Dockerfile.worker                # Imagem do video-worker (com FFmpeg)
 ├── next-frontend/                       # Frontend (Next.js 16, App Router)
 │   ├── app/                             # Rotas, layouts, páginas e Route Handlers BFF
 │   ├── components/                      # Componentes de auth, UI (shadcn) e ícones
@@ -195,10 +282,10 @@ green-field-ia-project/
 |------|-----------|--------|
 | **01** | Configuração Base do Projeto | ✅ Concluída |
 | **02** | Cadastro, Login e Gerenciamento de Conta | ✅ Concluída |
-| **03** | Upload e Processamento de Vídeos | ⏳ Planejada |
-| **04** | Gerenciamento de Vídeos e Canal | ⏳ Planejada |
-| **05** | Página de Visualização do Vídeo | ⏳ Planejada |
-| **06** | Interações Sociais (Likes, Comentários, Inscrições) | ⏳ Planejada |
+| **03** | Upload e Processamento de Vídeos | ✅ Concluída |
+| **04** | Gerenciamento de Vídeos e Canal | ✅ Concluída |
+| **05** | Página de Visualização do Vídeo | ✅ Concluída |
+| **06** | Interações Sociais (Likes, Comentários, Inscrições) | ✅ Concluída |
 | **07** | Página Inicial, Busca e Finalização | ⏳ Planejada |
 
 Detalhes completos em `docs/project-plan.md`.
