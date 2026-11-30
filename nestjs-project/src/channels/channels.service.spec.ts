@@ -132,4 +132,117 @@ describe('ChannelsService', () => {
       expect(manager.save).toHaveBeenCalledTimes(1);
     });
   });
+
+  function makeDataSourceWithManager(manager: any): any {
+    return {
+      manager,
+      transaction: jest.fn((cb: (manager: any) => Promise<any>) => cb(manager)),
+    };
+  }
+
+  describe('findByUserId', () => {
+    it('returns the channel when found', async () => {
+      const channel = makeChannel('dave');
+      const manager = makeManager({
+        findOne: jest.fn().mockResolvedValue(channel),
+      });
+      const service = new ChannelsService(makeDataSourceWithManager(manager));
+
+      const result = await service.findByUserId('user-id');
+
+      expect(result).toBe(channel);
+      expect(manager.findOne).toHaveBeenCalledWith(Channel, {
+        where: { user_id: 'user-id' },
+      });
+    });
+
+    it('throws CHANNEL_NOT_FOUND when missing', async () => {
+      const manager = makeManager({
+        findOne: jest.fn().mockResolvedValue(null),
+      });
+      const service = new ChannelsService(makeDataSourceWithManager(manager));
+
+      await expect(service.findByUserId('missing')).rejects.toMatchObject({
+        errorCode: 'CHANNEL_NOT_FOUND',
+      });
+    });
+  });
+
+  describe('findByNickname', () => {
+    it('returns the channel when found', async () => {
+      const channel = makeChannel('erin');
+      const manager = makeManager({
+        findOne: jest.fn().mockResolvedValue(channel),
+      });
+      const service = new ChannelsService(makeDataSourceWithManager(manager));
+
+      const result = await service.findByNickname('erin');
+
+      expect(result).toBe(channel);
+    });
+
+    it('throws CHANNEL_NOT_FOUND when missing', async () => {
+      const manager = makeManager({
+        findOne: jest.fn().mockResolvedValue(null),
+      });
+      const service = new ChannelsService(makeDataSourceWithManager(manager));
+
+      await expect(service.findByNickname('missing')).rejects.toMatchObject({
+        errorCode: 'CHANNEL_NOT_FOUND',
+      });
+    });
+  });
+
+  describe('updateChannel', () => {
+    it('updates name/description without touching nickname uniqueness when nickname is unchanged', async () => {
+      const channel = makeChannel('frank');
+      const manager = makeManager({
+        findOne: jest.fn().mockResolvedValue(channel),
+        save: jest.fn().mockImplementation((c) => Promise.resolve(c)),
+      });
+      const service = new ChannelsService(makeDataSourceWithManager(manager));
+
+      const result = await service.updateChannel('user-id', {
+        name: 'New Name',
+      });
+
+      expect(result.name).toBe('New Name');
+      expect(manager.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('updates nickname when available', async () => {
+      const channel = makeChannel('george');
+      const manager = makeManager({
+        findOne: jest
+          .fn()
+          .mockResolvedValueOnce(channel) // findByUserId
+          .mockResolvedValueOnce(null), // nickname pre-check
+        save: jest.fn().mockImplementation((c) => Promise.resolve(c)),
+      });
+      const service = new ChannelsService(makeDataSourceWithManager(manager));
+
+      const result = await service.updateChannel('user-id', {
+        nickname: 'george2',
+      });
+
+      expect(result.nickname).toBe('george2');
+    });
+
+    it('throws CHANNEL_NICKNAME_TAKEN when the new nickname belongs to another channel', async () => {
+      const channel = makeChannel('henry');
+      const other = makeChannel('taken');
+      other.id = 'other-id';
+      const manager = makeManager({
+        findOne: jest
+          .fn()
+          .mockResolvedValueOnce(channel)
+          .mockResolvedValueOnce(other),
+      });
+      const service = new ChannelsService(makeDataSourceWithManager(manager));
+
+      await expect(
+        service.updateChannel('user-id', { nickname: 'taken' }),
+      ).rejects.toMatchObject({ errorCode: 'CHANNEL_NICKNAME_TAKEN' });
+    });
+  });
 });

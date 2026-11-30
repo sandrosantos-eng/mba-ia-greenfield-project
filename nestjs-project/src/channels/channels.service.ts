@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, QueryFailedError } from 'typeorm';
+import {
+  ChannelNicknameTakenException,
+  ChannelNotFoundException,
+} from '../common/exceptions/domain.exception';
 import { appendRandomSuffix, sanitizeNickname } from './nickname.util';
 import { Channel } from './entities/channel.entity';
+import { UpdateChannelDto } from './dto/update-channel.dto';
 
 const PG_UNIQUE_VIOLATION = '23505';
 const NICKNAME_COLUMN = 'nickname';
@@ -58,5 +63,41 @@ export class ChannelsService {
         'Nickname conflict could not be resolved after max retries',
       );
     });
+  }
+
+  async findByUserId(userId: string): Promise<Channel> {
+    const channel = await this.dataSource.manager.findOne(Channel, {
+      where: { user_id: userId },
+    });
+    if (!channel) throw new ChannelNotFoundException();
+    return channel;
+  }
+
+  async findByNickname(nickname: string): Promise<Channel> {
+    const channel = await this.dataSource.manager.findOne(Channel, {
+      where: { nickname },
+    });
+    if (!channel) throw new ChannelNotFoundException();
+    return channel;
+  }
+
+  async updateChannel(userId: string, dto: UpdateChannelDto): Promise<Channel> {
+    const channel = await this.findByUserId(userId);
+
+    if (dto.nickname && dto.nickname !== channel.nickname) {
+      return this.dataSource.transaction(async (manager) => {
+        const existing = await manager.findOne(Channel, {
+          where: { nickname: dto.nickname },
+        });
+        if (existing && existing.id !== channel.id) {
+          throw new ChannelNicknameTakenException();
+        }
+        Object.assign(channel, dto);
+        return manager.save(channel);
+      });
+    }
+
+    Object.assign(channel, dto);
+    return this.dataSource.manager.save(channel);
   }
 }
