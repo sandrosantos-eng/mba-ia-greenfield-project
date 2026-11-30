@@ -1,5 +1,9 @@
 import { envValidationSchema } from './env.validation';
 
+interface ValidatedEnv {
+  SWAGGER_ENABLED: string;
+}
+
 const requiredEnv = {
   DB_USERNAME: 'user',
   DB_PASSWORD: 'pass',
@@ -8,11 +12,18 @@ const requiredEnv = {
   JWT_REFRESH_SECRET: 'refresh-secret',
 };
 
-const validate = (env: Record<string, string>) =>
-  envValidationSchema.validate(
+interface ValidationOutcome {
+  value: ValidatedEnv;
+  error: { message: string } | undefined;
+}
+
+const validate = (env: Record<string, string>): ValidationOutcome => {
+  const result: unknown = envValidationSchema.validate(
     { ...requiredEnv, ...env },
     { allowUnknown: true, abortEarly: false },
   );
+  return result as ValidationOutcome;
+};
 
 describe('envValidationSchema — SWAGGER_ENABLED', () => {
   it('should reject SWAGGER_ENABLED with an invalid value', () => {

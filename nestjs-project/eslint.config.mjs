@@ -32,4 +32,19 @@ export default tseslint.config(
       "prettier/prettier": ["error", { endOfLine: "auto" }],
     },
   },
+  {
+    // e2e specs assert against supertest's untyped `res.body` (always `any`)
+    // and use `(service as any).dependency` to spy on internal collaborators
+    // (e.g. mailService) that aren't part of the public constructor API.
+    // Both patterns are inherent to black-box e2e testing, not real type
+    // safety bugs, so the stricter type-checked rules are relaxed here.
+    files: ['test/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/require-await': 'off',
+    },
+  },
 );

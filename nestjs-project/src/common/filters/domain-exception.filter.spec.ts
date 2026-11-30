@@ -9,16 +9,27 @@ import {
   TokenReuseDetectedException,
 } from '../exceptions/domain.exception';
 
+interface ErrorBody {
+  statusCode: number;
+  error: string;
+  // `unknown`, not `string`: most assertions below pass `expect.any(String)`
+  // here (an intentionally `any`-typed matcher), which would otherwise trip
+  // `no-unsafe-assignment` against a `string`-typed field.
+  message: unknown;
+}
+
 describe('DomainExceptionFilter', () => {
   let filter: DomainExceptionFilter;
-  let mockJson: jest.Mock;
-  let mockStatus: jest.Mock;
+  let mockJson: jest.Mock<void, [ErrorBody]>;
+  let mockStatus: jest.Mock<{ json: typeof mockJson }, [number]>;
   let mockHost: ArgumentsHost;
 
   beforeEach(() => {
     filter = new DomainExceptionFilter();
-    mockJson = jest.fn();
-    mockStatus = jest.fn().mockReturnValue({ json: mockJson });
+    mockJson = jest.fn<void, [ErrorBody]>();
+    mockStatus = jest
+      .fn<{ json: typeof mockJson }, [number]>()
+      .mockReturnValue({ json: mockJson });
 
     mockHost = {
       switchToHttp: () => ({
@@ -27,8 +38,8 @@ describe('DomainExceptionFilter', () => {
       }),
       getArgs: () => [],
       getArgByIndex: () => null,
-      switchToRpc: () => ({}) as any,
-      switchToWs: () => ({}) as any,
+      switchToRpc: () => ({}) as unknown,
+      switchToWs: () => ({}) as unknown,
       getType: () => 'http',
     } as unknown as ArgumentsHost;
   });
