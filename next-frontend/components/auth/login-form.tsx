@@ -117,6 +117,7 @@ function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
           id="password"
           type="password"
           autoComplete="current-password"
+          placeholder="Enter your password"
           aria-invalid={!!errors.password}
           {...register("password")}
         />

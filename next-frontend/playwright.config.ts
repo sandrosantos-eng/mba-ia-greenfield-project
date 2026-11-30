@@ -12,7 +12,12 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: "html",
   use: {
-    baseURL: "http://localhost:3001",
+    // Host workflow (documented default): dev server inside Docker, mapped
+    // to host port 3001. `PLAYWRIGHT_BASE_URL` lets this run from inside the
+    // same container as the dev server instead (port 3000, internal) when
+    // the host network can't reach the Playwright browser CDN — see
+    // docs/phases/phase-03-videos-frontend/progress.md.
+    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3001",
     trace: "on-first-retry",
   },
   projects: [

@@ -19,13 +19,22 @@ export async function POST(request: Request) {
 
   const tokens = data as LoginTokenPair;
 
+  // phase-04-channel-management: resolve the channel nickname so links to
+  // "my public channel" work without a re-login. Best-effort — a failure
+  // here shouldn't block login.
+  const channelResult = await upstream
+    .GET("/channels/me", {
+      headers: { Authorization: `Bearer ${tokens.access_token ?? ""}` },
+    })
+    .catch(() => null);
+
   // Seal tokens into the iron-session cookie — tokens never cross to the browser.
   await setSession({
     accessToken: tokens.access_token ?? "",
     refreshToken: tokens.refresh_token ?? "",
     userId: "",
     email: (body as Record<string, string>).email ?? "",
-    channelSlug: "",
+    channelSlug: channelResult?.data?.nickname ?? "",
   });
 
   // FE-facing body omits access_token / refresh_token (per API Contract).
