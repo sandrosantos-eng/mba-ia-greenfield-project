@@ -1,0 +1,24 @@
+FROM node:25.6.0-slim AS build
+
+WORKDIR /home/node/app
+
+COPY package*.json ./
+RUN npm install
+
+COPY . .
+RUN npm run build
+
+FROM node:25.6.0-slim
+
+RUN apt update && apt install -y ffmpeg && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /home/node/app
+
+COPY package*.json ./
+RUN npm install --omit=dev
+
+COPY --from=build /home/node/app/dist ./dist
+
+USER node
+
+CMD ["node", "dist/src/worker/worker.main"]
